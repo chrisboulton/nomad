@@ -21,6 +21,9 @@ const (
 
 	// the name of the cpuset mems interface file
 	memsFile = "cpuset.mems"
+
+	// the name of the cgroup subtree interface file
+	subtreeControlFile = "cgroup.subtree_control"
 )
 
 // Init will initialize the cgroup tree that the Nomad client will use for
@@ -127,17 +130,14 @@ func Init(log hclog.Logger, cores string) error {
 		// the cgroup controllers we need to activate at the root and on the nomad slice
 		const activation = "+cpuset +cpu +io +memory +pids"
 
-		// the name of the cgroup subtree interface file
-		const subtreeFile = "cgroup.subtree_control"
-
 		//
 		// configuring root cgroup (/sys/fs/cgroup)
 		//
 		// clients with delegated cgroups typically won't be able to write to
 		// the subtree file, but that's ok so long as the required controllers
 		// are activated
-		if !functionalCgroups2(subtreeFile) {
-			if err := writeCG(activation, subtreeFile); err != nil {
+		if !functionalCgroups2(filepathCG(subtreeControlFile)) {
+			if err := writeCG(activation, subtreeControlFile); err != nil {
 				return fmt.Errorf("failed to create nomad cgroup: %w", err)
 			}
 		}
@@ -150,7 +150,7 @@ func Init(log hclog.Logger, cores string) error {
 			return fmt.Errorf("failed to create nomad cgroup: %w", err)
 		}
 
-		if err := writeCG(activation, NomadCgroupParent, subtreeFile); err != nil {
+		if err := writeCG(activation, NomadCgroupParent, subtreeControlFile); err != nil {
 			return fmt.Errorf("failed to set subtree control on nomad cgroup: %w", err)
 		}
 
@@ -168,7 +168,7 @@ func Init(log hclog.Logger, cores string) error {
 			return fmt.Errorf("failed to create share cgroup: %w", err)
 		}
 
-		if err := writeCG(activation, NomadCgroupParent, SharePartition(), subtreeFile); err != nil {
+		if err := writeCG(activation, NomadCgroupParent, SharePartition(), subtreeControlFile); err != nil {
 			return fmt.Errorf("failed to set subtree control on cpuset share partition: %w", err)
 		}
 
@@ -182,7 +182,7 @@ func Init(log hclog.Logger, cores string) error {
 			return fmt.Errorf("failed to create share cgroup: %w", err)
 		}
 
-		if err := writeCG(activation, NomadCgroupParent, ReservePartition(), subtreeFile); err != nil {
+		if err := writeCG(activation, NomadCgroupParent, ReservePartition(), subtreeControlFile); err != nil {
 			return fmt.Errorf("failed to set subtree control on cpuset reserve partition: %w", err)
 		}
 

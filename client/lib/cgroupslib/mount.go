@@ -19,7 +19,7 @@ import (
 // detect tries to detect which cgroups version we have by looking at the mount
 // and whether Nomad owns the cgroup.
 // - For cgroups v1 this requires root.
-// - For cgroups v2 we look for root or whether we're the owner of the slice.
+// - For cgroups v2 this requires root or a delegated slice with all required controllers.
 // - All other cases, including any file permission errors, return OFF.
 func detect() Mode {
 	f, err := os.Open("/proc/self/mountinfo")
@@ -37,37 +37,38 @@ func detect() Mode {
 	}
 
 	if mode == CG2 {
-		if !functionalCgroups2("cgroup.controllers") {
+		if !functionalCgroups2(filepathCG("cgroup.controllers")) {
 			return OFF
 		}
-		uid := os.Geteuid()
-		if uid > 0 {
-			// allow for cgroup delegation if we own the slice
-			cgPath := filepathCG("nomad.slice")
-			fi, err := os.Stat(cgPath)
-			if err != nil {
-				return OFF
-			}
-			if uid != int(fi.Sys().(*syscall.Stat_t).Uid) {
-				return OFF
-			}
+		if uid := os.Geteuid(); uid > 0 && !delegatedCgroups2(root, uid) {
+			return OFF
 		}
 	}
 
 	return mode
 }
 
-func functionalCgroups2(controllersFile string) bool {
+func delegatedCgroups2(cgroupRoot string, uid int) bool {
+	fi, err := os.Stat(filepath.Join(cgroupRoot, "nomad.slice"))
+	if err != nil || uid != int(fi.Sys().(*syscall.Stat_t).Uid) {
+		return false
+	}
+
+	// The client can configure its own slice, but the parent must already
+	// have activated the required controllers for it.
+	return functionalCgroups2(filepath.Join(cgroupRoot, subtreeControlFile))
+}
+
+func functionalCgroups2(controllersPath string) bool {
 	requiredCgroup2Controllers := []string{"cpuset", "cpu", "io", "memory", "pids"}
 
-	controllersRootPath := filepath.Join(root, controllersFile)
-	content, err := os.ReadFile(controllersRootPath)
+	content, err := os.ReadFile(controllersPath)
 	if err != nil {
 		return false
 	}
 
-	rootSubtreeControllers := set.From[string](strings.Fields(string(content)))
-	return rootSubtreeControllers.ContainsSlice(requiredCgroup2Controllers)
+	controllers := set.From[string](strings.Fields(string(content)))
+	return controllers.ContainsSlice(requiredCgroup2Controllers)
 }
 
 func scan(in io.Reader) Mode {

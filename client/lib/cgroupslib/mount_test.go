@@ -7,6 +7,7 @@ package cgroupslib
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,6 +58,24 @@ func Test_scan(t *testing.T) {
 			in := strings.NewReader(tc.input)
 			result := scan(in)
 			must.Eq(t, tc.exp, result)
+		})
+	}
+}
+
+func TestDelegatedCgroups2(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		controllers string
+		delegated   bool
+	}{
+		{"missing controller", "cpu io memory pids\n", false},
+		{"all controllers active", "cpuset cpu io memory pids\n", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cgroupRoot := t.TempDir()
+			must.NoError(t, os.Mkdir(filepath.Join(cgroupRoot, "nomad.slice"), 0755))
+			must.NoError(t, os.WriteFile(filepath.Join(cgroupRoot, "cgroup.subtree_control"), []byte(tt.controllers), 0444))
+			must.Eq(t, tt.delegated, delegatedCgroups2(cgroupRoot, os.Geteuid()))
 		})
 	}
 }
