@@ -9,8 +9,7 @@ import (
 	"github.com/hashicorp/nomad/client/lib/cgroupslib"
 )
 
-// New creates a Wranglers factory for creating ProcessWrangler's appropriate
-// for the given system (i.e. cgroups v1 or cgroups v2).
+// New creates a Wranglers factory for the detected cgroup mode.
 func New(configs *Configs) (*Wranglers, error) {
 	w := &Wranglers{
 		configs: configs,
@@ -21,8 +20,11 @@ func New(configs *Configs) (*Wranglers, error) {
 	switch cgroupslib.GetMode() {
 	case cgroupslib.CG1:
 		w.create, err = newCG1(configs)
-	default:
+	case cgroupslib.CG2:
 		w.create, err = newCG2(configs)
+	default:
+		configs.Logger.Warn("cgroup resource limits and CPU pinning are disabled because cgroups are unavailable")
+		w.create = newDefaultWrangler
 	}
 
 	return w, err

@@ -94,3 +94,22 @@ type ProcessWrangler interface {
 	Kill() error
 	Cleanup() error
 }
+
+func newDefaultWrangler(Task) ProcessWrangler {
+	return new(DefaultWrangler)
+}
+
+// DefaultWrangler leaves process cleanup to the task driver.
+type DefaultWrangler struct{}
+
+func (w *DefaultWrangler) Initialize() error {
+	return nil
+}
+
+func (w *DefaultWrangler) Kill() error {
+	return nil
+}
+
+func (w *DefaultWrangler) Cleanup() error {
+	return nil
+}
