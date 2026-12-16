@@ -196,6 +196,10 @@ func (d *Deployment) Pause(args *structs.DeploymentPauseRequest, reply *structs.
 		return structs.ErrDeploymentTerminalNoResume
 	}
 
+	if deploy.IsMultiregion && deploy.Status != structs.DeploymentStatusRunning && deploy.Status != structs.DeploymentStatusPaused {
+		return fmt.Errorf("cannot pause or resume a %s regional deployment", deploy.Status)
+	}
+
 	// Call into the deployment watcher
 	return d.srv.deploymentWatcher.PauseDeployment(args, reply)
 }
@@ -635,4 +639,46 @@ func (d *Deployment) Reap(args *structs.DeploymentDeleteRequest,
 	// Update the index
 	reply.Index = index
 	return nil
+}
+
+// RegionalStatus is a blocking query for just the status of one regional
+// deployment. A registration token need not have access to read jobs or allocs.
+func (d *Deployment) RegionalStatus(args *structs.RegionalDeploymentRequest, reply *structs.RegionalDeploymentResponse) error {
+	authErr := d.srv.Authenticate(d.ctx, args)
+	if done, err := d.srv.forward("Deployment.RegionalStatus", args, args, reply); done {
+		return err
+	}
+	d.srv.MeasureRPCRate("deployment", structs.RateMetricRead, args)
+	if authErr != nil {
+		return structs.ErrPermissionDenied
+	}
+	aclObj, err := d.srv.ResolveACL(args)
+	if err != nil {
+		return err
+	}
+	if !aclObj.AllowNsOpAnyOf(args.RequestNamespace(), acl.NamespaceCapabilitySubmitJob, acl.NamespaceCapabilityRegisterJob) {
+		return structs.ErrPermissionDenied
+	}
+	if args.JobID == "" || args.MultiregionID == "" {
+		return fmt.Errorf("missing job or multiregion deployment ID")
+	}
+	return d.srv.blockingRPC(&blockingOptions{
+		queryOpts: &args.QueryOptions,
+		queryMeta: &reply.QueryMeta,
+		run: func(ws memdb.WatchSet, store *state.StateStore) error {
+			ds, err := store.DeploymentsByJobID(ws, args.RequestNamespace(), args.JobID, false)
+			if err != nil {
+				return err
+			}
+			// Block on the next call even if registration has not arrived yet.
+			reply.Index, reply.Status = 1, ""
+			for _, dep := range ds {
+				if dep.MultiregionID == args.MultiregionID {
+					reply.Index, reply.Status = dep.ModifyIndex, dep.Status
+					break
+				}
+			}
+			return nil
+		},
+	})
 }

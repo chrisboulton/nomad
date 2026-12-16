@@ -399,6 +399,11 @@ func (s *StateStore) UpsertPlanResults(msgType structs.MessageType, index uint64
 		if err != nil {
 			return fmt.Errorf("deployment lookup failed: %v", err)
 		}
+		// The deployment watcher can fail or complete a region while the
+		// scheduler is planning placements. A stale plan must not resurrect it.
+		if results.Deployment.MultiregionID != "" && (existing == nil || existing.Status != results.Deployment.Status) {
+			return fmt.Errorf("regional deployment %q changed while scheduling", results.Deployment.ID)
+		}
 		if existing != nil {
 			for tgName, existDstate := range existing.TaskGroups {
 				if dstate := results.Deployment.TaskGroups[tgName]; dstate != nil {
@@ -4777,6 +4782,10 @@ func (s *StateStore) updateDeploymentStatusImpl(index uint64, u *structs.Deploym
 		return fmt.Errorf("Deployment ID %q couldn't be updated as it does not exist", u.DeploymentID)
 	} else if !deployment.Active() {
 		return fmt.Errorf("Deployment %q has terminal status %q:", deployment.ID, deployment.Status)
+	}
+
+	if u.ExpectedStatus != "" && deployment.Status != u.ExpectedStatus {
+		return fmt.Errorf("deployment %q has status %q, expected %q", deployment.ID, deployment.Status, u.ExpectedStatus)
 	}
 
 	// Apply the new status

@@ -166,6 +166,11 @@ func (m *mockPlugin) ConfigSchema() (*hclspec.Spec, error) {
 
 // SetConfig decodes the configuration and stores it
 func (m *mockPlugin) SetConfig(c *base.Config) error {
+	// Real drivers can start background work that reads the configuration.
+	// Reconfiguring the same instance during validation races with that work.
+	if m.config != nil {
+		return fmt.Errorf("SetConfig called twice on the same plugin instance")
+	}
 	var config mockPluginConfig
 	if len(c.PluginConfig) != 0 {
 		if err := base.MsgPackDecode(c.PluginConfig, &config); err != nil {

@@ -141,6 +141,9 @@ func (s *SystemScheduler) process() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("failed to get deployment for job %q: %w", s.eval.JobID, err)
 	}
+	if s.deployment.PendingForJob(s.job) && !s.eval.AnnotatePlan {
+		return true, nil
+	}
 	// system deployments may be mutated in the reconciler because the node
 	// count can change between evaluations
 	s.deployment = s.deployment.Copy()
@@ -448,7 +451,7 @@ func (s *SystemScheduler) computeJobAllocs() error {
 	}
 
 	// adjust the deployment updates and set the right deployment status
-	nr.DeploymentUpdates = append(nr.DeploymentUpdates, s.setDeploymentStatusAndUpdates(deploymentComplete, s.job)...)
+	nr.DeploymentUpdates = append(nr.DeploymentUpdates, s.setDeploymentStatusAndUpdates(deploymentComplete)...)
 
 	// Check if perhaps we're dealing with a nil deployment, i.e., a deployment
 	// which is in successful state and where all task groups have a nil dstate.
@@ -459,7 +462,7 @@ func (s *SystemScheduler) computeJobAllocs() error {
 			nilDstates = false
 		}
 	}
-	if nilDstates {
+	if nilDstates && s.deployment.MultiregionID == "" {
 		s.deployment = nil
 		nr.DeploymentUpdates = nil
 	}
@@ -851,7 +854,7 @@ func (s *SystemScheduler) isDeploymentComplete(dstate *structs.DeploymentState, 
 	return complete
 }
 
-func (s *SystemScheduler) setDeploymentStatusAndUpdates(deploymentComplete bool, job *structs.Job) []*structs.DeploymentStatusUpdate {
+func (s *SystemScheduler) setDeploymentStatusAndUpdates(deploymentComplete bool) []*structs.DeploymentStatusUpdate {
 	statusUpdates := []*structs.DeploymentStatusUpdate{}
 
 	if d := s.deployment; d != nil {
@@ -869,13 +872,11 @@ func (s *SystemScheduler) setDeploymentStatusAndUpdates(deploymentComplete bool,
 
 		// Mark the deployment as complete if possible
 		if deploymentComplete {
-			if job.IsMultiregion() {
-				// the unblocking/successful states come after blocked, so we
-				// need to make sure we don't revert those states
-				if d.Status != structs.DeploymentStatusUnblocking &&
-					d.Status != structs.DeploymentStatusSuccessful {
+			if d.MultiregionID != "" {
+				if d.Status == structs.DeploymentStatusRunning {
 					statusUpdates = append(statusUpdates, &structs.DeploymentStatusUpdate{
 						DeploymentID:      s.deployment.ID,
+						ExpectedStatus:    structs.DeploymentStatusRunning,
 						Status:            structs.DeploymentStatusBlocked,
 						StatusDescription: structs.DeploymentStatusDescriptionBlocked,
 					})

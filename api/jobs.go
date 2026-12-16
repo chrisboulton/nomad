@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -843,7 +844,12 @@ func (m *Multiregion) Canonicalize() {
 	if m.Regions == nil {
 		m.Regions = []*MultiregionRegion{}
 	}
-	for _, region := range m.Regions {
+	for i, region := range m.Regions {
+		if region == nil {
+			// Keep the invalid entry for server-side name validation.
+			region = &MultiregionRegion{}
+			m.Regions[i] = region
+		}
 		if region.Count == nil {
 			region.Count = new(1)
 		}
@@ -860,23 +866,23 @@ func (m *Multiregion) Copy() *Multiregion {
 	if m == nil {
 		return nil
 	}
-	copy := new(Multiregion)
+	c := *m
 	if m.Strategy != nil {
-		copy.Strategy = new(MultiregionStrategy)
-		copy.Strategy.MaxParallel = new(*m.Strategy.MaxParallel)
-		copy.Strategy.OnFailure = new(*m.Strategy.OnFailure)
+		c.Strategy = &MultiregionStrategy{
+			MaxParallel: pointerCopy(m.Strategy.MaxParallel),
+			OnFailure:   pointerCopy(m.Strategy.OnFailure),
+		}
 	}
-	for _, region := range m.Regions {
-		copyRegion := new(MultiregionRegion)
-		copyRegion.Name = region.Name
-		copyRegion.Count = new(*region.Count)
-		copyRegion.Datacenters = append(copyRegion.Datacenters, region.Datacenters...)
-		copyRegion.NodePool = region.NodePool
-		maps.Copy(copyRegion.Meta, region.Meta)
-
-		copy.Regions = append(copy.Regions, copyRegion)
+	c.Regions = slices.Clone(m.Regions)
+	for i, r := range m.Regions {
+		if r != nil {
+			c.Regions[i] = new(*r)
+			c.Regions[i].Count = pointerCopy(r.Count)
+			c.Regions[i].Datacenters = slices.Clone(r.Datacenters)
+			c.Regions[i].Meta = maps.Clone(r.Meta)
+		}
 	}
-	return copy
+	return &c
 }
 
 type MultiregionStrategy struct {

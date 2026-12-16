@@ -183,7 +183,7 @@ func (j *Job) admissionControllers(job *structs.Job) (out *structs.Job, warnings
 		return nil, nil, err
 	}
 
-	validateWarnings, err := j.admissionValidators(job)
+	validateWarnings, err := j.admissionValidators(out)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -194,6 +194,16 @@ func (j *Job) admissionControllers(job *structs.Job) (out *structs.Job, warnings
 
 // admissionMutator returns an updated job as well as warnings or an error.
 func (j *Job) admissionMutators(job *structs.Job) (_ *structs.Job, warnings []error, err error) {
+	// Resolve overrides before node-pool defaults, admission limits and planning.
+	if job.Multiregion != nil {
+		if err := j.validateRegions(job); err != nil {
+			return nil, nil, err
+		}
+		job, err = job.ForRegion(j.srv.config.Region)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	var w []error
 	for _, mutator := range j.mutators {
 		job, w, err = mutator.Mutate(job)

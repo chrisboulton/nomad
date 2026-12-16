@@ -95,6 +95,10 @@ type Deployment struct {
 	// Multiregion specifies if deployment is part of multiregion deployment
 	IsMultiregion bool
 
+	// MultiregionID links the independent regional deployments for one
+	// registration, even if a job is purged and its version is reused.
+	MultiregionID string
+
 	// TaskGroups is the set of task groups effected by the deployment and their
 	// current deployment status.
 	TaskGroups map[string]*DeploymentState
@@ -172,6 +176,14 @@ func (d *Deployment) Active() bool {
 	default:
 		return false
 	}
+}
+
+// PendingForJob prevents any part of the new specification (including scale
+// downs and in-place updates) taking effect before the region's turn. A later
+// job version or stop must still be reconciled.
+func (d *Deployment) PendingForJob(job *Job) bool {
+	return d != nil && d.Status == DeploymentStatusPending && !job.Stopped() &&
+		d.JobVersion == job.Version && d.JobCreateIndex == job.CreateIndex
 }
 
 // GetID is a helper for getting the ID when the object may be nil
@@ -331,6 +343,9 @@ func (d *DeploymentState) MergeClientValues(c *DeploymentState) {
 type DeploymentStatusUpdate struct {
 	// DeploymentID is the ID of the deployment to update
 	DeploymentID string
+
+	// ExpectedStatus, when set, prevents racing status changes in Raft.
+	ExpectedStatus string
 
 	// Status is the new status of the deployment.
 	Status string

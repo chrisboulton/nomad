@@ -719,6 +719,10 @@ type NodeSpecificRequest struct {
 // JobRegisterRequest is used for Job.Register endpoint
 // to register a job as being a schedulable entity.
 type JobRegisterRequest struct {
+	// MultiregionID identifies a coordinated registration sent to a participating
+	// region. It is assigned by the receiving server, never by the HTTP client.
+	MultiregionID string
+
 	Submission *JobSubmission
 
 	// Job is the parsed job, no matter what form the input was in.
@@ -4869,7 +4873,7 @@ func (j *Job) Validate() error {
 		}
 	}
 
-	if j.IsMultiregion() {
+	if j.Multiregion != nil {
 		if err := j.Multiregion.Validate(j.Type, j.Datacenters); err != nil {
 			mErr.Errors = append(mErr.Errors, err)
 		}
@@ -5541,26 +5545,19 @@ func (m *Multiregion) Copy() *Multiregion {
 	if m == nil {
 		return nil
 	}
-	copy := new(Multiregion)
+	c := *m
 	if m.Strategy != nil {
-		copy.Strategy = &MultiregionStrategy{
-			MaxParallel: m.Strategy.MaxParallel,
-			OnFailure:   m.Strategy.OnFailure,
+		c.Strategy = new(*m.Strategy)
+	}
+	c.Regions = slices.Clone(m.Regions)
+	for i, r := range m.Regions {
+		if r != nil {
+			c.Regions[i] = new(*r)
+			c.Regions[i].Datacenters = slices.Clone(r.Datacenters)
+			c.Regions[i].Meta = maps.Clone(r.Meta)
 		}
 	}
-	for _, region := range m.Regions {
-		copyRegion := &MultiregionRegion{
-			Name:        region.Name,
-			Count:       region.Count,
-			Datacenters: []string{},
-			NodePool:    region.NodePool,
-			Meta:        map[string]string{},
-		}
-		copyRegion.Datacenters = append(copyRegion.Datacenters, region.Datacenters...)
-		maps.Copy(copyRegion.Meta, region.Meta)
-		copy.Regions = append(copy.Regions, copyRegion)
-	}
-	return copy
+	return &c
 }
 
 type MultiregionStrategy struct {

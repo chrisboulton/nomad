@@ -415,6 +415,16 @@ func (p *planner) applyPlan(plan *structs.Plan, result *structs.PlanResult, snap
 		optimisticReq := req
 		optimisticReq.EvalID = ""
 
+		// UpsertPlanResults canonicalizes allocation jobs in place. Both the
+		// shared plan job and per-allocation overrides can come from a state
+		// snapshot that Raft is reading concurrently.
+		if len(optimisticReq.AllocsUpdated) > 0 {
+			optimisticReq.Job = req.Job.Copy()
+			for _, alloc := range optimisticReq.AllocsUpdated {
+				alloc.Job = alloc.Job.Copy()
+			}
+		}
+
 		nextIdx := p.srv.raft.AppliedIndex() + 1
 		if err := snap.UpsertPlanResults(structs.ApplyPlanResultsRequestType, nextIdx, &optimisticReq); err != nil {
 			return future, err

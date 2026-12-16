@@ -227,6 +227,9 @@ func (s *HTTPServer) ValidateJobRequest(resp http.ResponseWriter, req *http.Requ
 	}
 	s.parseWriteRequest(req, &args.WriteRequest)
 	args.Namespace = job.Namespace
+	if job.Multiregion != nil {
+		args.Region, job.Region = regionForJob(validateRequest.Job, args.Region, validateRequest.Region, s.agent.GetConfig().Region)
+	}
 
 	var out structs.JobValidateResponse
 	if err := s.agent.RPC("Job.Validate", &args, &out); err != nil {
@@ -1093,12 +1096,12 @@ func regionForJob(job *api.Job, queryRegion, apiRegion, agentRegion string) (str
 		if len(job.Multiregion.Regions) > 0 {
 			found := false
 			for _, region := range job.Multiregion.Regions {
-				if region.Name == requestRegion {
+				if region != nil && region.Name == requestRegion {
 					found = true
 				}
 			}
-			if !found {
-				requestRegion = job.Multiregion.Regions[0].Name
+			if first := job.Multiregion.Regions[0]; !found && first != nil && first.Name != "" {
+				requestRegion = first.Name
 			}
 		}
 	}

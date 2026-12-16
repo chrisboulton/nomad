@@ -2315,6 +2315,21 @@ func multiregionDiff(old, new *Multiregion, contextual bool) *ObjectDiff {
 		newMap[n.Name] = n
 	}
 
+	// The maps below compare regions by name. Report changes in the
+	// relative order of shared regions separately from additions and removals.
+	commonOrder := func(regions []*MultiregionRegion, other map[string]*MultiregionRegion) string {
+		names := make([]string, 0, len(regions))
+		for _, r := range regions {
+			if other[r.Name] != nil {
+				names = append(names, r.Name)
+			}
+		}
+		return strings.Join(names, ", ")
+	}
+	if order := fieldDiff(commonOrder(old.Regions, newMap), commonOrder(new.Regions, oldMap), "RegionOrder", false); order != nil {
+		diff.Fields = append(diff.Fields, order)
+	}
+
 	for name, oldRegion := range oldMap {
 		// Diff the same, deleted and edited
 		newRegion := newMap[name]
@@ -2370,27 +2385,9 @@ func multiregionRegionDiff(r, other *MultiregionRegion, contextual bool) *Object
 	sort.Sort(ObjectDiffs(diff.Objects))
 	sort.Sort(FieldDiffs(diff.Fields))
 
-	var added, deleted, edited bool
-Loop:
-	for _, f := range diff.Fields {
-		switch f.Type {
-		case DiffTypeEdited:
-			edited = true
-			break Loop
-		case DiffTypeDeleted:
-			deleted = true
-		case DiffTypeAdded:
-			added = true
-		}
-	}
-
-	if edited || added && deleted {
-		diff.Type = DiffTypeEdited
-	} else if added {
-		diff.Type = DiffTypeAdded
-	} else if deleted {
-		diff.Type = DiffTypeDeleted
-	} else {
+	// Changing only the datacenter set still edits the region. A new
+	// metadata key likewise does not mean the region itself was added.
+	if len(diff.Objects) == 0 && reflect.DeepEqual(oldPrimitiveFlat, newPrimitiveFlat) {
 		return nil
 	}
 

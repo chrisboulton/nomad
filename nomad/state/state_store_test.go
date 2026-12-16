@@ -10479,3 +10479,22 @@ func nextIndex(s *StateStore) uint64 {
 	index++
 	return index
 }
+
+func TestStateStore_MultiregionStalePlan(t *testing.T) {
+	ci.Parallel(t)
+	state := testStateStore(t)
+	job := mock.MultiregionMinJob()
+	must.NoError(t, state.UpsertJob(structs.MsgTypeTestSetup, 100, nil, job))
+	d := structs.NewDeployment(job, job.Priority, time.Now().UnixNano())
+	d.MultiregionID = uuid.Generate()
+	must.NoError(t, state.UpsertDeployment(101, d))
+	plan := &structs.ApplyPlanResultsRequest{Deployment: d.Copy(), Job: job}
+	// A peer failed after the scheduler took its snapshot.
+	must.NoError(t, state.UpdateDeploymentStatus(structs.MsgTypeTestSetup, 102, &structs.DeploymentStatusUpdateRequest{
+		DeploymentUpdate: &structs.DeploymentStatusUpdate{DeploymentID: d.ID, Status: structs.DeploymentStatusFailed},
+	}))
+	must.Error(t, state.UpsertPlanResults(structs.MsgTypeTestSetup, 103, plan))
+	got, err := state.DeploymentByID(nil, d.ID)
+	must.NoError(t, err)
+	must.Eq(t, structs.DeploymentStatusFailed, got.Status)
+}

@@ -7370,7 +7370,7 @@ func TestReconciler_ComputeDeploymentPaused(t *testing.T) {
 		{
 			name:            "multiregion batch job is not paused",
 			jobType:         structs.JobTypeBatch,
-			isMultiregion:   false,
+			isMultiregion:   true,
 			isPeriodic:      false,
 			isParameterized: false,
 			expected:        false,
@@ -7429,7 +7429,7 @@ func TestReconciler_ComputeDeploymentPaused(t *testing.T) {
 
 			reconciler := NewAllocReconciler(
 				testlog.HCLogger(t), allocUpdateFnIgnore, ReconcilerState{
-					JobIsBatch:        false,
+					JobIsBatch:        tc.jobType == structs.JobTypeBatch,
 					JobID:             job.ID,
 					Job:               job,
 					DeploymentCurrent: deployment,

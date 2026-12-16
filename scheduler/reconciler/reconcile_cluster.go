@@ -622,13 +622,11 @@ func (a *AllocReconciler) setDeploymentStatusAndUpdates(deploymentComplete bool,
 	if a.jobState.DeploymentCurrent != nil {
 		// Mark the deployment as complete if possible
 		if deploymentComplete {
-			if a.jobState.Job.IsMultiregion() {
-				// the unblocking/successful states come after blocked, so we
-				// need to make sure we don't revert those states
-				if a.jobState.DeploymentCurrent.Status != structs.DeploymentStatusUnblocking &&
-					a.jobState.DeploymentCurrent.Status != structs.DeploymentStatusSuccessful {
+			if a.jobState.DeploymentCurrent.MultiregionID != "" {
+				if a.jobState.DeploymentCurrent.Status == structs.DeploymentStatusRunning {
 					updates = append(updates, &structs.DeploymentStatusUpdate{
 						DeploymentID:      a.jobState.DeploymentCurrent.ID,
+						ExpectedStatus:    structs.DeploymentStatusRunning,
 						Status:            structs.DeploymentStatusBlocked,
 						StatusDescription: structs.DeploymentStatusDescriptionBlocked,
 					})
@@ -1069,6 +1067,11 @@ func (a *AllocReconciler) createDeployment(groupName string, strategy *structs.U
 
 	// Attach the groups deployment state to the deployment
 	a.jobState.DeploymentCurrent.TaskGroups[groupName] = dstate
+	// Regional deployments already exist when their first placements are
+	// planned. Persist the newly computed group state with those placements.
+	if a.jobState.DeploymentCurrent.MultiregionID != "" {
+		resultingDeployment = a.jobState.DeploymentCurrent
+	}
 
 	return resultingDeployment
 }
