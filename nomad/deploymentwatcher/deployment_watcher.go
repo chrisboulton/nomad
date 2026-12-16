@@ -357,7 +357,11 @@ func (w *deploymentWatcher) FailDeployment(
 	req *structs.DeploymentFailRequest,
 	resp *structs.DeploymentUpdateResponse) error {
 
-	status, desc := structs.DeploymentStatusFailed, structs.DeploymentStatusDescriptionFailedByUser
+	return w.failDeployment(structs.DeploymentStatusDescriptionFailedByUser, resp)
+}
+
+func (w *deploymentWatcher) failDeployment(desc string, resp *structs.DeploymentUpdateResponse) error {
+	status := structs.DeploymentStatusFailed
 
 	// Determine if we should rollback
 	rollback := false
@@ -365,6 +369,16 @@ func (w *deploymentWatcher) FailDeployment(
 		if dstate.AutoRevert {
 			rollback = true
 			break
+		}
+	}
+
+	// Pending regions have no scheduler-computed task group state yet.
+	if w.getDeployment().IsMultiregion {
+		for _, tg := range w.j.TaskGroups {
+			if tg.Update != nil && tg.Update.AutoRevert {
+				rollback = true
+				break
+			}
 		}
 	}
 
@@ -434,6 +448,11 @@ func (w *deploymentWatcher) watch() {
 	var updates *allocUpdates
 
 	rollback, deadlineHit := false, false
+	regionUpdates := w.watchRegions()
+	var peers map[string]string
+	if regionUpdates != nil {
+		peers = make(map[string]string, len(w.j.Multiregion.Regions))
+	}
 
 FAIL:
 	for {
@@ -461,11 +480,12 @@ FAIL:
 
 			w.logger.Debug("deadline hit", "rollback", rback)
 			rollback = rback
-			err = w.nextRegion(structs.DeploymentStatusFailed)
-			if err != nil {
-				w.logger.Error("multiregion deployment error", "error", err)
-			}
 			break FAIL
+		case update := <-regionUpdates:
+			peers[update.region] = update.status
+			if err := w.advanceRegion(peers); err != nil {
+				w.logger.Error("failed to advance regional deployment", "error", err)
+			}
 		case <-w.deploymentUpdateCh:
 			// Get the updated deployment and check if we should change the
 			// deadline timer
@@ -497,9 +517,10 @@ FAIL:
 				}
 			}
 
-			err := w.nextRegion(w.getStatus())
-			if err != nil {
-				break FAIL
+			if peers != nil {
+				if err := w.advanceRegion(peers); err != nil {
+					w.logger.Error("failed to advance regional deployment", "error", err)
+				}
 			}
 
 		case updates = <-allocsCh:
@@ -529,10 +550,6 @@ FAIL:
 			// handle the failure
 			if res.failDeployment {
 				rollback = res.rollback
-				err := w.nextRegion(structs.DeploymentStatusFailed)
-				if err != nil {
-					w.logger.Error("multiregion deployment error", "error", err)
-				}
 				break FAIL
 			}
 
@@ -893,13 +910,6 @@ func (w *deploymentWatcher) getDeploymentStatusUpdate(status, desc string) *stru
 		StatusDescription: desc,
 		UpdatedAt:         time.Now().UTC().UnixNano(),
 	}
-}
-
-// getStatus returns the current status of the deployment
-func (w *deploymentWatcher) getStatus() string {
-	w.l.RLock()
-	defer w.l.RUnlock()
-	return w.d.Status
 }
 
 type allocUpdates struct {

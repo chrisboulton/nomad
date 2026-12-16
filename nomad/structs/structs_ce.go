@@ -41,14 +41,6 @@ func (n *NamespaceConsulConfiguration) Validate() error {
 	return nil
 }
 
-func (m *Multiregion) Validate(jobType string, jobDatacenters []string) error {
-	if m != nil {
-		return errors.New("Multiregion jobs are unlicensed.")
-	}
-
-	return nil
-}
-
 func (p *ScalingPolicy) validateType() multierror.Error {
 	var mErr multierror.Error
 

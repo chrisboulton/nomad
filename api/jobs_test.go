@@ -2729,3 +2729,27 @@ func TestJobs_Parse(t *testing.T) {
 	must.NoError(t, err)
 	must.Eq(t, job1Canonicalized, job2Canonicalized)
 }
+
+func TestMultiregion_Copy(t *testing.T) {
+	testutil.Parallel(t)
+	m := &Multiregion{
+		Strategy: &MultiregionStrategy{OnFailure: new("fail_all")},
+		Regions: []*MultiregionRegion{
+			{Name: "west", Meta: map[string]string{"color": "red"}, Datacenters: []string{"west-1"}},
+			{Name: "east", Count: new(0)},
+		},
+	}
+	c := m.Copy()
+	must.Eq(t, m, c)
+	c.Canonicalize()
+	c.Regions[0].Meta["color"] = "green"
+	c.Regions[0].Datacenters[0] = "west-2"
+	*c.Regions[1].Count = 2
+	*c.Strategy.OnFailure = "fail_local"
+	must.Eq(t, "red", m.Regions[0].Meta["color"])
+	must.Eq(t, "west-1", m.Regions[0].Datacenters[0])
+	must.Eq(t, 0, *m.Regions[1].Count)
+	must.Eq(t, "fail_all", *m.Strategy.OnFailure)
+	must.Eq(t, 1, *c.Regions[0].Count)
+	must.Eq(t, 0, *c.Strategy.MaxParallel)
+}

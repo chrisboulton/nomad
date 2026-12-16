@@ -227,6 +227,9 @@ func (s *GenericScheduler) process() (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("failed to get job deployment %q: %v", s.eval.JobID, err)
 		}
+		if s.deployment.PendingForJob(s.job) && !s.eval.AnnotatePlan {
+			return true, nil
+		}
 		s.deployment = s.deployment.Copy() // may mutate in reconciler
 	}
 

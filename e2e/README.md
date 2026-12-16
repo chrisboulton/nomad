@@ -6,7 +6,24 @@ these tests expect there to already be a functional Nomad cluster accessible
 
 See [`framework/doc.go`](framework/doc.go) for how to write tests.
 
-The `NOMAD_E2E=1` environment variable must be set for these tests to run.
+The `NOMAD_E2E=1` environment variable must be set for the shared cluster suites.
+
+## Running multiregion deployments locally
+
+The multiregion suite starts three temporary Nomad agents on loopback and
+federates them. Each agent runs a server and a client. The suite uses the
+`nomad` binary on `PATH` and runs short-lived shell tasks with `raw_exec`
+as the current user. It requires `/bin/sh`, `/bin/echo`, and `sleep`.
+
+From the repository root, build the binary and run the suite with
+
+```sh
+go build -o ./bin/nomad .
+PATH="$PWD/bin:$PATH" NOMAD_E2E_MULTIREGION=1 go test -v -count=1 ./e2e/multiregion
+```
+
+The CLI functional tests run separately using in-process agents and the mock
+driver. Run them with `go test ./command -run 'StatusCommand_Multiregion$'`.
 
 ## Provisioning Test Infrastructure on AWS
 

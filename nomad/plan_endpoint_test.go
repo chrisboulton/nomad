@@ -260,7 +260,13 @@ func TestPlanEndpoint_Submit_FullJobAndJobInfo(t *testing.T) {
 
 			// Ensure a job and node exist in state for the planner to use.
 			job := mock.Job()
+			// Canonicalization clears an empty meta map. It must not change the
+			// job in the state snapshot when a lean plan loads it.
+			job.Meta = map[string]string{}
 			must.NoError(t, store.UpsertJob(structs.MsgTypeTestSetup, 1000, nil, job))
+			stored, err := store.JobByID(nil, job.Namespace, job.ID)
+			must.NoError(t, err)
+			must.NotNil(t, stored.Meta)
 			node := mock.Node()
 			must.NoError(t, store.UpsertNode(structs.MsgTypeTestSetup, 100, node))
 
@@ -282,6 +288,7 @@ func TestPlanEndpoint_Submit_FullJobAndJobInfo(t *testing.T) {
 				}
 				alloc := mock.Alloc()
 				alloc.JobID = job.ID
+				alloc.Job = nil
 				alloc.NodeID = node.ID
 				plan.NodeAllocation = map[string][]*structs.Allocation{node.ID: {alloc}}
 			}
@@ -292,6 +299,7 @@ func TestPlanEndpoint_Submit_FullJobAndJobInfo(t *testing.T) {
 			}
 			var resp structs.PlanResponse
 			must.NoError(t, msgpackrpc.CallWithCodec(codec, "Plan.Submit", req, &resp))
+			must.NotNil(t, stored.Meta)
 
 			if tc.ProvideFull {
 				must.NotNil(t, plan.Job)

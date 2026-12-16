@@ -107,12 +107,18 @@ func (j *Job) Register(args *structs.JobRegisterRequest, reply *structs.JobRegis
 
 	allowedPermissions := []string{acl.NamespaceCapabilityRegisterJob}
 
-	return j.doRegister(aclObj, allowedPermissions, args, reply)
+	if args.Job != nil && args.Job.Multiregion != nil && args.MultiregionID == "" {
+		if !aclObj.AllowNsOpAnyOf(args.RequestNamespace(), acl.NamespaceCapabilitySubmitJob, acl.NamespaceCapabilityRegisterJob) {
+			return structs.ErrPermissionDenied
+		}
+		return j.multiregionRegister(aclObj, args, reply)
+	}
+	return j.doRegister(aclObj, allowedPermissions, args, reply, nil)
 }
 
 // doRegister does the actual job registration, including any additional
 // permission checks, and after metrics have begun recording
-func (j *Job) doRegister(aclObj *acl.ACL, additionalAllowedPermissions []string, args *structs.JobRegisterRequest, reply *structs.JobRegisterResponse) error {
+func (j *Job) doRegister(aclObj *acl.ACL, additionalAllowedPermissions []string, args *structs.JobRegisterRequest, reply *structs.JobRegisterResponse, check *structs.JobRegistrationCheck) error {
 	if ok, err := registrationsAreAllowed(aclObj, j.srv.State()); !ok || err != nil {
 		j.logger.Warn("job registration is currently disabled for non-management ACL")
 		return structs.ErrJobRegistrationDisabled
@@ -138,14 +144,10 @@ func (j *Job) doRegister(aclObj *acl.ACL, additionalAllowedPermissions []string,
 	// Run the submission controller
 	warnings = append(warnings, j.submissionController(args))
 
-	// Attach the user token's accessor ID so that deploymentwatcher can
-	// reference the token later in multiregion deployments. We can't auth once
-	// and then use the leader ACL because the leader ACLs aren't shared across
-	// regions. Note this implies WIs can't be used to register multi-region
-	// jobs b/c their identities are only valid in a single region.
-	if args.GetIdentity().ACLToken != nil &&
-		args.GetIdentity().ACLToken.AccessorID != "acls-disabled" {
-		args.Job.NomadTokenID = args.GetIdentity().ACLToken.AccessorID
+	// Only the authenticated token can be used to query peer deployments.
+	args.Job.NomadTokenID = ""
+	if token := args.GetIdentity().GetACLToken(); token != nil && token.AccessorID != "acls-disabled" && token != structs.AnonymousACLToken {
+		args.Job.NomadTokenID = token.AccessorID
 	}
 
 	// Set the warning message
@@ -255,6 +257,24 @@ func (j *Job) doRegister(aclObj *acl.ACL, additionalAllowedPermissions []string,
 		reply.Warnings = helper.MergeMultierrorWarnings(warnings...)
 	}
 
+	// A registration check must not write Consul entries, evaluations, or Raft.
+	if check != nil {
+		check.Changed = existingJob.SpecChanged(job)
+		if existingJob != nil {
+			check.JobModifyIndex = existingJob.JobModifyIndex
+			check.Version = existingJob.Version
+			d, err := snap.LatestDeploymentByJobID(nil, job.Namespace, job.ID)
+			if err != nil {
+				return err
+			}
+			if d != nil && d.JobVersion == existingJob.Version {
+				check.MultiregionID = d.MultiregionID
+				check.Changed = check.Changed || d.Status == structs.DeploymentStatusFailed || d.Status == structs.DeploymentStatusCancelled
+			}
+		}
+		return nil
+	}
+
 	// Create or Update Consul Configuration Entries defined in the job. For now
 	// Nomad only supports Configuration Entries types
 	// - "ingress-gateway" for managing Ingress Gateways
@@ -280,17 +300,6 @@ func (j *Job) doRegister(aclObj *acl.ACL, additionalAllowedPermissions []string,
 				return errCE
 			}
 		}
-	}
-
-	// Submit a multiregion job to other regions (enterprise only).
-	// The job will have its region interpolated.
-	var newVersion uint64
-	if existingJob != nil {
-		newVersion = existingJob.Version + 1
-	}
-	isRunner, err := j.multiregionRegister(args, reply, newVersion)
-	if err != nil {
-		return err
 	}
 
 	// Set the submit time
@@ -321,14 +330,8 @@ func (j *Job) doRegister(aclObj *acl.ACL, additionalAllowedPermissions []string,
 		reply.EvalID = args.Eval.ID
 	}
 
-	// Check if the job has changed at all
-	specChanged, err := j.multiregionSpecChanged(existingJob, args)
-	if err != nil {
-		return err
-	}
-	// We know the job isn't nil, so if the spec hasn't changed,
-	// there is an existing job.
-	if !specChanged {
+	// Regional versions advance in lockstep even if only one region changed.
+	if args.MultiregionID == "" && !existingJob.SpecChanged(args.Job) {
 		reply.JobModifyIndex = existingJob.ModifyIndex
 
 		// Force an eval for service/batch jobs. This is intentional
@@ -353,7 +356,7 @@ func (j *Job) doRegister(aclObj *acl.ACL, additionalAllowedPermissions []string,
 	}
 
 	// Pre-register a deployment if necessary.
-	args.Deployment = j.multiregionCreateDeployment(job, args.Eval)
+	args.Deployment = multiregionDeployment(args)
 	// Commit this update via Raft
 	_, index, err := j.srv.raftApply(structs.JobRegisterRequestType, args)
 	if err != nil {
@@ -367,27 +370,6 @@ func (j *Job) doRegister(aclObj *acl.ACL, additionalAllowedPermissions []string,
 
 	if args.Eval != nil {
 		reply.EvalCreateIndex = index
-	}
-
-	// used for multiregion start
-	args.Job.JobModifyIndex = reply.JobModifyIndex
-
-	// Kick off a multiregion deployment (enterprise only).
-	if isRunner {
-		// This will skip running deployments for jobs that are not
-		// eligible to be run as deployments.
-		err = j.multiregionStart(args, reply)
-		if err != nil {
-			return err
-		}
-		// We drop any unwanted regions only once we know all jobs have
-		// been registered and we've kicked off the deployment (if applicable).
-		// This keeps dropping regions close in semantics to dropping task
-		// groups in single-region deployments
-		err = j.multiregionDrop(args, reply)
-		if err != nil {
-			return err
-		}
 	}
 
 	return nil
@@ -499,18 +481,23 @@ func (j *Job) Validate(args *structs.JobValidateRequest, reply *structs.JobValid
 		return fmt.Errorf("mismatched request namespace in request: %q, %q", args.RequestNamespace(), args.Job.Namespace)
 	}
 
-	job, mutateWarnings, err := j.admissionMutators(args.Job)
-	if err != nil {
-		return err
-	}
-	args.Job = job
-
 	// Check for read-job permissions
 	if aclObj, err := j.srv.ResolveACL(args); err != nil {
 		return err
 	} else if !aclObj.AllowNsOp(args.RequestNamespace(), acl.NamespaceCapabilityReadJob) {
 		return structs.ErrPermissionDenied
 	}
+
+	job, mutateWarnings, err := j.admissionMutators(args.Job)
+	if err != nil {
+		if args.Job.Multiregion == nil {
+			return err
+		}
+		reply.ValidationErrors = []string{err.Error()}
+		reply.Error = err.Error()
+		return nil
+	}
+	args.Job = job
 
 	// Validate the job and capture any warnings
 	validateWarnings, err := j.admissionValidators(args.Job)
@@ -616,7 +603,7 @@ func (j *Job) Revert(args *structs.JobRevertRequest, reply *structs.JobRegisterR
 
 	// Register the version.
 	allowedPermissions := []string{acl.NamespaceCapabilityRevertJob}
-	return j.doRegister(aclObj, allowedPermissions, reg, reply)
+	return j.doRegister(aclObj, allowedPermissions, reg, reply, nil)
 }
 
 // Stable is used to mark the job version as stable
@@ -879,7 +866,7 @@ func (j *Job) Deregister(args *structs.JobDeregisterRequest, reply *structs.JobD
 	reply.EvalCreateIndex = index
 	reply.Index = index
 
-	err = j.multiregionStop(job, args, reply)
+	err = j.multiregionStop(job, args)
 	if err != nil {
 		return err
 	}
@@ -1837,12 +1824,6 @@ func (j *Job) Plan(args *structs.JobPlanRequest, reply *structs.JobPlanResponse)
 		reply.Warnings = helper.MergeMultierrorWarnings(warnings...)
 	}
 
-	// Interpolate the job for this region
-	err = j.interpolateMultiregionFields(args)
-	if err != nil {
-		return err
-	}
-
 	// Ensure that all scaling policies have an appropriate ID
 	if err := propagateScalingPolicyIDs(existingJob, args.Job); err != nil {
 		return err
@@ -2069,6 +2050,8 @@ func (j *Job) Dispatch(args *structs.JobDispatchRequest, reply *structs.JobDispa
 
 	// Derive the child job and commit it via Raft - with initial status
 	dispatchJob := parameterizedJob.Copy()
+	// The parent has already been parameterized for this region.
+	dispatchJob.Multiregion = nil
 	dispatchJob.ID = structs.DispatchedID(parameterizedJob.ID, args.IdPrefixTemplate, time.Now())
 	dispatchJob.ParentID = parameterizedJob.ID
 	dispatchJob.Name = dispatchJob.ID
