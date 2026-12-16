@@ -1,3 +1,12 @@
+Nomad - Fork
+============
+
+This repository is a fork of [HashiCorp Nomad](https://github.com/hashicorp/nomad) focused on adding features requested by the community, fixes, and other things. The project aims to move Nomad development along, while keeping it an easy to understand and flexible workload scheduler.
+
+# Fork features and changes
+
+* client: Allow non-root Linux clients to start when cgroup v2 delegation is incomplete
+
 Nomad
 [![License: BUSL-1.1](https://img.shields.io/badge/License-BUSL--1.1-yellow.svg)](LICENSE)
 [![Discuss](https://img.shields.io/badge/discuss-nomad-00BC7F?style=flat)](https://discuss.hashicorp.com/c/nomad)
@@ -8,14 +17,6 @@ Nomad
     <img alt="HashiCorp Nomad logo" src="https://raw.githubusercontent.com/hashicorp/web-unified-docs/main/content/nomad/v1.11.x/img/logo-hashicorp.svg" width="500" />
   </a>
 </p>
-
-## Nomad fork
-
-This repository is a fork of [HashiCorp Nomad](https://github.com/hashicorp/nomad) focused on adding features requested by the community and other improvements.
-
-**Fork features**
-
-*Feature list coming soon.*
 
 Nomad is a simple and flexible workload orchestrator to deploy and manage containers ([docker](https://developer.hashicorp.com/nomad/docs/deploy/task-driver/docker), [podman](https://developer.hashicorp.com/nomad/plugins/drivers/podman)), non-containerized applications ([executable](https://developer.hashicorp.com/nomad/docs/deploy/task-driver/exec), [Java](https://developer.hashicorp.com/nomad/docs/deploy/task-driver/java)), and virtual machines ([qemu](https://developer.hashicorp.com/nomad/docs/deploy/task-driver/qemu)) across on-prem and clouds at scale.
 
